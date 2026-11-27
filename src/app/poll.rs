@@ -118,6 +118,98 @@ impl NetOwlApp {
                 );
             }
         }
+        // 派生逻辑全部跑完后才叠加:历史落库/会话统计/规则求值仍用干净
+        // 快照,短命流的字节不会在两处重复记账
+        self.apply_short_conn_traffic();
+    }
+
+    /// 把本轮收割的短命连接字节叠加到各进程的代表连接行(仅展示口径)。
+    ///
+    /// 更新器大量使用存活短于采样间隙的连接:表里没有它们的行,落地字节
+    /// 恒为 0,连接页速率列与地图页流量图因此看不到该进程。这里按 PID
+    /// 选一条可见连接行承载其全部短命字节,累计字节与速率一并补上。
+    ///
+    /// 必须在历史落库、会话统计、规则求值之后调用:这些逻辑用干净快照,
+    /// 短命流已由 ETW 独立落库,此处叠加不会再进历史;下一轮 snapshot
+    /// 整体替换 conns,叠加值也不会被会话统计重复计入。
+    fn apply_short_conn_traffic(&mut self) {
+        if self.pending_short_bytes.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.pending_short_bytes);
+        for (pid, (down, up)) in pending {
+            // 代表行取本轮 ETW 回填字节最多的一条,并列时按远端四元组取
+            // 最大:表快照顺序不稳定,固定次序避免行每轮漂移
+            let mut rep: Option<(usize, (u64, IpAddr, u16, u16))> = None;
+            for (i, c) in self.conns.iter().enumerate() {
+                if c.pid != pid || !crate::ui::conn_visible(&self.config, c) {
+                    continue;
+                }
+                let key = (
+                    c.bytes_in + c.bytes_out,
+                    c.remote_ip,
+                    c.remote_port,
+                    c.local_port,
+                );
+                if rep.is_none_or(|(_, best)| key > best) {
+                    rep = Some((i, key));
+                }
+            }
+            let Some((idx, _)) = rep else {
+                continue;
+            };
+            let id = self.conns[idx].id;
+            let process = self.conns[idx].process.clone();
+            let place = self.conns[idx].city;
+
+            // 累计字节:连接页"累计"列、地图页进程分组与飞行线读此字段
+            self.conns[idx].bytes_in = self.conns[idx].bytes_in.saturating_add(down);
+            self.conns[idx].bytes_out = self.conns[idx].bytes_out.saturating_add(up);
+
+            // 速率:proc_rates 已含短命流字节,扣掉同进程其他可见行已有
+            // 速率后落到代表行,使各行速率之和不超过进程真实总量
+            if let Some(&(rd, ru)) = self.proc_rates.get(&pid) {
+                let mut other = (0u64, 0u64);
+                for (i, x) in self.conns.iter().enumerate() {
+                    if i == idx || !crate::ui::conn_visible(&self.config, x) {
+                        continue;
+                    }
+                    if x.pid != pid {
+                        continue;
+                    }
+                    if let Some(&(d, u)) = self.conn_rates.get(&x.id) {
+                        other.0 = other.0.saturating_add(d);
+                        other.1 = other.1.saturating_add(u);
+                    }
+                }
+                self.conn_rates.insert(
+                    id,
+                    (
+                        rd.saturating_sub(other.0),
+                        ru.saturating_sub(other.1),
+                    ),
+                );
+            }
+
+            // 会话累计由 poll_session_bytes 在本方法之前算完,这里补记
+            // 短命字节,否则导航栏与 Inspector 的会话总量会漏统计
+            self.session_bytes.0 = self.session_bytes.0.saturating_add(down);
+            self.session_bytes.1 = self.session_bytes.1.saturating_add(up);
+            match self.session_proc_bytes.get_mut(&process) {
+                Some(e) => {
+                    e.0 = e.0.saturating_add(down);
+                    e.1 = e.1.saturating_add(up);
+                }
+                None => {
+                    self.session_proc_bytes.insert(process, (down, up));
+                }
+            }
+            if let Some(place) = place {
+                let e = self.session_place_bytes.entry(place).or_insert((0, 0));
+                e.0 = e.0.saturating_add(down);
+                e.1 = e.1.saturating_add(up);
+            }
+        }
     }
 
     /// 本机公网 IP 探测:取每轮首个成功结果,归属变化时刷新地图本机点位;

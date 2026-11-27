@@ -36,6 +36,9 @@ impl NetOwlApp {
 
         let flows = etw.snapshot();
         let finished = etw.take_finished();
+        // 按 PID 的窗口字节(约 1s):与连接表无关,短命连接也计入。
+        // 取走即清零,值即该进程本秒速率,供悬浮球进程榜使用。
+        self.proc_rates = etw.take_proc_bytes();
         let by_key: HashMap<(u32, Protocol, IpAddr, u16, IpAddr, u16), &etw::FlowAgg> = flows
             .iter()
             .filter(|f| f.key.proto == Protocol::Tcp)
@@ -128,6 +131,11 @@ impl NetOwlApp {
                 IpAddr::V6(v6) => (Ipv4Addr::UNSPECIFIED, Some(v6)),
             };
             events.push(short_lived_event(&f, rip, rip6));
+            // 同一份字节也暂存按进程汇总的版本:派生逻辑跑完后叠加到
+            // 代表连接行,让连接页速率列与地图页流量图能看到短命下载
+            let slot = self.pending_short_bytes.entry(f.key.pid).or_insert((0, 0));
+            slot.0 += f.down_bytes;
+            slot.1 += f.up_bytes;
         }
         if !events.is_empty() {
             tracing::debug!("[ETW] 短命连接落库 {} 条", events.len());

@@ -171,6 +171,8 @@ impl NetOwlApp {
             nav_request: None,
             etw_seen: HashSet::new(),
             conn_rates: HashMap::new(),
+            proc_rates: HashMap::new(),
+            pending_short_bytes: HashMap::new(),
             udp_last_remote: HashMap::new(),
             selected_text: None,
             sel_range: None,

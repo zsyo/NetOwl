@@ -76,6 +76,10 @@ struct FlowStat {
 struct Agg {
     flows: HashMap<FlowKey, FlowStat>,
     finished: Vec<(FlowKey, FlowStat)>,
+    /// 距上次 take_proc_bytes 以来按 PID 累计的收发字节 (下行, 上行)。
+    /// 每字节事件到达即计入,不依赖连接表快照,故短命连接同样有账。
+    /// 轮询间隔约 1s,取走即清零,返回值即各进程实时速率(字节/秒)。
+    proc_window: HashMap<u32, (u64, u64)>,
 }
 
 /// ETW 采集句柄:消费线程持会话,主线程经 snapshot/take_finished 读取;
@@ -172,6 +176,14 @@ impl Etw {
                 last: st.last,
             })
             .collect()
+    }
+
+    /// 取走按 PID 汇总的窗口字节并清零(下行, 上行)。与连接表快照无关:
+    /// 短命连接连表都进不去,但 ETW 事件逐字节累计于此,进程速率榜据此
+    /// 统计才不会漏掉高频短连接的下载器。
+    pub fn take_proc_bytes(&self) -> HashMap<u32, (u64, u64)> {
+        let mut g = lock(&self.agg);
+        std::mem::take(&mut g.proc_window)
     }
 
     /// 停止会话并等待消费线程退出

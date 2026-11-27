@@ -142,6 +142,14 @@ fn mark_initiated(agg: &mut Agg, key: FlowKey, out: bool) {
 }
 
 fn add_bytes(agg: &mut Agg, key: FlowKey, up: bool, size: u64) {
+    // 进程级窗口先记账(与流表并行):短命连接无论流表是否留存,字节都
+    // 计入所属 PID,供进程速率榜消费。流表仍照常聚合用于连接回填。
+    let proc = agg.proc_window.entry(key.pid).or_insert((0, 0));
+    if up {
+        proc.1 += size;
+    } else {
+        proc.0 += size;
+    }
     let st = flow_slot(agg, key);
     if up {
         st.up += size;

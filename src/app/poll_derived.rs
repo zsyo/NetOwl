@@ -59,7 +59,7 @@ impl NetOwlApp {
         self.ball_data_at = Instant::now();
         let (up_top, down_top) = floating_ball::collect_proc_rates(
             &self.conns,
-            &self.conn_rates,
+            &self.proc_rates,
             &self.config,
             &self.icon_tex,
         );
