@@ -28,7 +28,8 @@ png = "0.18.1"
 # Windows 上避免要求用户安装 sqlite3
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 # Windows API(真实连接采集:TCP/UDP 表快照、进程名查询;总速率采样:
-# GetIfTable2/MIB_IF_ROW2 需 Ndis feature;签名校验 WinVerifyTrust 需
+# GetIfTable2/MIB_IF_ROW2 需 Ndis feature;自动启动经任务计划程序 COM 注册,
+# 需 TaskScheduler/Com/Ole/Variant feature;签名校验 WinVerifyTrust 需
 # WinTrust 与 Cryptography feature[WINTRUST_DATA 结构门控];进程图标提取
 # 需 Shell/Gdi/WindowsAndMessaging feature;WFP 拦截引擎需
 # WindowsFilteringPlatform 与 Security[TOKEN_ELEVATION/条件结构门控];
@@ -54,6 +55,10 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Diagnostics_Etw",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
+    "Win32_System_TaskScheduler",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
     "Win32_System_WindowsProgramming",
     "Win32_System_Time",
     "Win32_System_Rpc",
