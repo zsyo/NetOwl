@@ -16,11 +16,7 @@
 
 ## 项目结构
 src 为 lib crate(main.rs 仅入口,lib.rs 为 crate 根,bin 经 netowl:: 引用),
-按功能域分目录;子目录统一用 mod.rs 风格。拆分组织模式(参照 wallwarp):
-单一文件不超过 300 行;大结构体单点定义在目录 mod.rs,方法 impl 块按
-功能域分散到子模块文件;目录 mod.rs 尽量纯声明,跨目录引用的符号经
-`pub use` re-export 保持 `crate::xxx::符号` 原路径(外部调用零改动);
-拆出方法可见性用 pub(super),不放宽。
+按功能域分目录;子目录统一用 mod.rs 风格。
 
 - src/main.rs - 程序入口(NativeOptions、窗口最小/默认尺寸、窗口图标、run_native)
 - src/lib.rs - crate 根:模块声明
@@ -396,8 +392,8 @@ src 为 lib crate(main.rs 仅入口,lib.rs 为 crate 根,bin 经 netowl:: 引用
 ## 架构规范(egui 即时模式)
 - 数据与绘制分离:collector 产出模型状态,ui/map 只读绘制,绘制逻辑不修改数据
 - 状态集中:全部可变应用状态收敛在 NetOwlApp;绘制函数只接收不可变引用
-- 系统调用隔离:平台/采集逻辑不得散落在 UI 层;Collector trait 是唯一数据入口,
-  后续替换 MockCollector 为 ETW 实现时不改 UI 代码
+- 系统调用隔离:平台/采集逻辑不得散落在 UI 层;Collector trait 提供连接快照入口,
+  ETW 字节流在 app 层合并后注入模型
 - 按需重绘:动画存在时 request_repaint_after(约 30fps),静态页面用长间隔(约 500ms),
   禁止盲目持续 60fps 空转耗电
 
@@ -414,25 +410,22 @@ src 为 lib crate(main.rs 仅入口,lib.rs 为 crate 根,bin 经 netowl:: 引用
   并调用 ctx.request_repaint() 唤醒隐藏状态下的主循环
 - 关闭到托盘:实现 App::on_close_event,非退出态时 Visible(false) 隐藏窗口并返回 false;
   仅退出标志置位时放行关闭
-- 扩展备忘(跨平台时启用,源自同类项目实战):
-  - tray-icon 0.25 的 default features 在 Linux 引入 libappindicator/muda-gtk3/libxdo,
-    Windows 无影响;扩展 Linux 时评估 default-features = false + 显式选择后端
-    (ksni 或 libappindicator),libxdo 仅服务于未使用的菜单 accelerator
-  - Linux 托盘无双击事件(appindicator 限制);Wayland 下托盘与全局坐标能力受限
-  - macOS 侧 tray-icon 正迁移 objc2,扩展时核对版本
-  - 届时平台专属调用必须收敛到独立 platform 模块,依赖放 [target.'cfg(...)'.dependencies],
+- 扩展备忘(跨平台时启用):
+  - 平台专属调用必须收敛到独立 platform 模块,依赖放 [target.'cfg(...)'.dependencies],
     UI 层禁止直接引用平台 crate
 
 ## 开发规范
 
 ### 1. 代码风格
-- 使用 Rust 标准代码风格 (rustfmt),4 空格缩进
-- 遵循 Rust 命名约定 (snake_case 函数/变量,PascalCase 类型/trait)
-- 公共 API 包含文档注释;注释说明约束与意图,不复述代码,不使用 emoji
+- 公共 API 包含文档注释;注释说明约束与意图,不复述代码
 
 ### 2. 文件组织
 - 代码文件尽量不超过 300 行;超过且逻辑易拆时拆分,承担多职责时必须拆分
 - 每个文件职责单一,便于后续用 AI 工具读取和迭代
+- 拆分组织模式(参照 wallwarp):大结构体单点定义在目录 mod.rs,方法 impl 块按
+  功能域分散到子模块文件;目录 mod.rs 尽量纯声明,跨目录引用的符号经
+  `pub use` re-export 保持 `crate::xxx::符号` 原路径(外部调用零改动);
+  拆出方法可见性用 pub(super),不放宽
 
 ### 3. 样式常量
 - 颜色统一在 theme.rs 的 Palette 调色板字段定义(深浅两套),绘制代码经
@@ -464,17 +457,7 @@ src 为 lib crate(main.rs 仅入口,lib.rs 为 crate 根,bin 经 netowl:: 引用
 - 新增语言:按现有模板翻译后放入 locales/ 目录即被自动发现(设置页进入时重扫);
   NETOWL_LANG 环境变量可覆盖初始语言
 
-### 5. 错误处理
-- 使用 Result 与有意义的错误信息;文件/系统 API 操作必须处理错误
-- 不做静默 fallback:失败直接暴露,不用默认值掩盖(如字体加载失败应显式报错)
-
-### 6. 代码复用
-- 相同/相似逻辑必须提取公共函数;仅单文件使用的私有化在本文件,
-  跨文件复用的上提到对应公共模块
-- 功能相同仅参数不同的函数合并为参数化通用函数
-- update/绘制主流程保持简洁,复杂细节委托辅助函数,提交前自查重复代码
-
-### 7. 日志(引入日志库后生效)
+### 5. 日志(引入日志库后生效)
 - 统一前缀格式: [模块名] [标识] 消息内容,必须包含操作对象,
   禁止"请求成功"式无信息日志
 - 第三方库日志收敛到 warn;应用自身档位由 RUST_LOG 控制
@@ -488,13 +471,11 @@ src 为 lib crate(main.rs 仅入口,lib.rs 为 crate 根,bin 经 netowl:: 引用
 - 渲染路径禁止每帧逐条日志(egui 30~60fps 会造成日志爆炸);帧级信息
   一律走事件型(节奏变化)或周期汇总(帧统计)
 
-### 8. 依赖管理
-- 新依赖一律最新稳定版;与依赖树冲突时保持生态一致版本并在 Cargo.toml 注释说明
+### 6. 依赖管理(项目补充)
 - 每次改动 Cargo.toml 后核对 Cargo.lock 关键包版本未被降级
 - 重要依赖在 Cargo.toml 注释中写明选型理由
-- 最小化依赖: 标准库可覆盖的能力(std mpsc、简单 PRNG 等)不引入第三方
 
-### 9. 图标
+### 7. 图标
 - 应用图标源文件位于 assets/:窗口图标 app_icon.png(256x256)、托盘图标
   tray_icon.png(64x64),经 include_bytes! 编译期内嵌,发布程序不携带 assets 目录
 - app_icon.ico 保留供打包阶段编译进 exe 资源段(文件管理器/快捷方式/安装程序),
@@ -536,7 +517,7 @@ src 为 lib crate(main.rs 仅入口,lib.rs 为 crate 根,bin 经 netowl:: 引用
   标签段,不走 fluent 词条(数量庞大);南海十段线独立线段节;
   河流折线两档独立节;城市(含港澳台市)仍走 city-<key> 词条
 
-### 10. 持久化
+### 8. 持久化
 - 数据根 = exe 同级目录(Windows 便携式),启动时切换工作目录;
   config.toml 与 data/ 均为相对路径(paths.rs)
 - 配置:serde TOML;变更只更新内存,由 App 层 500ms 防抖合并写盘,
@@ -550,24 +531,9 @@ src 为 lib crate(main.rs 仅入口,lib.rs 为 crate 根,bin 经 netowl:: 引用
 
 ## 开发流程规范
 
-### 功能点与 git 提交
-- 每完成一个单独的功能点,创建一个 git commit 提交
-- commit 前置条件(三者都必须满足):
-  - `cargo fmt` 已执行,项目代码符合 rustfmt 标准格式(每次提交都保持
-    格式化到位,避免后续触发 fmt 时产生大量与功能无关的重排)
-  - `cargo build` 正常编译通过
-  - `cargo clippy` 无任何警告
-- commit message 首行 = 提交分类 + 中文简述,如 "feat: xxx" / "fix: xxx" /
-  "chore: xxx"(feat 新功能、fix 修复、chore 构建/工具/杂务,其他场景按需
-  使用 refactor/docs/style/test);禁止 emoji
-- 提交内容仅包含该功能点相关文件;临时验证产物(截图、日志等)不入库,
-  收尾删除
-
-### TODO 管理
-- 用户提出多功能开发需求时,先将功能点清单写入 TODO 文件(TODO.md),
-  每项含简要说明与验收要点
-- 每完成一个功能点:在 TODO 文件中勾掉对应项,并为该功能点做一次 git commit
-- TODO.md 命中用户全局 gitignore,为本地工作文件,不提交入库,README 也不引用
+### 提交前检查(项目补充)
+- `cargo fmt` 已执行(避免后续 fmt 产生与功能无关的大面积重排)
+- `cargo build` 通过且 `cargo clippy` 无警告
 
 ### 打包
 - cargo packager --release(配置在 Cargo.toml [package.metadata.packager]):
@@ -591,5 +557,4 @@ src 为 lib crate(main.rs 仅入口,lib.rs 为 crate 根,bin 经 netowl:: 引用
   后取 message 写 release-notes.md,经 body_path 传给 softprops/action-gh-release
 
 ## 验证规范
-- 每次改动 cargo build 通过;界面改动 cargo run 冒烟确认无 panic
-- GUI 无法自动断言的视觉项,说明验证方式并交用户确认
+- 界面改动 cargo run 冒烟确认无 panic
