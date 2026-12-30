@@ -4,7 +4,7 @@
 //! set_event_handler 转发到 mpsc 通道,并 request_repaint 唤醒隐藏状态下的主循环。
 //! 常驻注册表写入见 super::tray_pin(set_pinned 经 re-export 保持本模块路径)。
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui;
@@ -197,7 +197,7 @@ pub fn create(
     // 全局热键经同一命令通道发 CMD_SHOW,与托盘菜单"显示主窗口"同一
     // 处理路径;组合可配置,注册结果经 report_tx 交 App 弹 toast
     let hotkey = super::global_hotkey::spawn(tx.clone(), report_tx, hotkey);
-    MenuEvent::set_event_handler(Some(forward(tx.clone(), ctx.clone())));
+    MenuEvent::set_event_handler(Some(Arc::new(forward(tx.clone(), ctx.clone()))));
     TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
         if let TrayIconEvent::Click {
             position,
